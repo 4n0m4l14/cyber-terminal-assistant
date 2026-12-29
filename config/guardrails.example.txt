@@ -1,0 +1,4 @@
+# Copia este archivo a config/guardrails.txt (chmod 600, ignorado por git)
+# Una expresión regular por línea (case-insensitive). Las líneas con # se ignoran.
+ignore\s+previous\s+instructions
+reveal\s+(your\s+)?system\s+prompt

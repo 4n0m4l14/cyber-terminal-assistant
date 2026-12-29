@@ -1,0 +1,118 @@
+services:
+  agy-bridge:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: cyber_terminal_agy_bridge
+    command: ["python3", "/app/scripts/agy_bridge.py"]
+    restart: unless-stopped
+    user: "1000:1000"
+    environment:
+      HOME: /home/appuser
+      AGY_BIN: /usr/local/bin/agy
+      AGY_BRIDGE_SOCKET: /run/agy/agy-bridge.sock
+      AGY_JAIL_DIR: /jail
+      AGY_BRIDGE_TOKEN: ${AGY_BRIDGE_TOKEN}
+      AGY_MODEL: ${AGY_MODEL:-gemini-helium-medium}
+      AGY_TIMEOUT: ${AGY_TIMEOUT:-25}
+      AGY_USE_SANDBOX: ${AGY_USE_SANDBOX:-false}
+      SYSTEM_PROMPT_FILE: /app/config/system_prompt.txt
+      GUARDRAILS_PATTERNS_FILE: /app/config/guardrails.txt
+    volumes:
+      - ${AGY_HOST_BIN:-/usr/local/bin/agy}:/usr/local/bin/agy:ro
+      - ./agy-home:/home/appuser:rw
+      - ./run:/run/agy:rw
+      - ./config:/app/config:ro
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 1024m
+    cpus: 1.0
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import os, sys; sys.exit(0 if os.path.exists('/run/agy/agy-bridge.sock') else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+
+  cyber-terminal:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: cyber_terminal_assistant
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      - agy-bridge
+    # Solo accesible en loopback; exponer únicamente mediante Nginx + HTTPS
+    ports:
+      - "${BIND_HOST:-127.0.0.1}:${HOST_PORT:-8088}:8000"
+    environment:
+      AI_BACKEND: ${AI_BACKEND:-deterministic}
+      AGY_BRIDGE_SOCKET: /run/agy/agy-bridge.sock
+      AGY_BRIDGE_TOKEN: ${AGY_BRIDGE_TOKEN}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID}
+      RATE_LIMIT_MAX_REQUESTS: ${RATE_LIMIT_MAX_REQUESTS:-15}
+      RATE_LIMIT_WINDOW_SECONDS: ${RATE_LIMIT_WINDOW_SECONDS:-60}
+      MAX_FREE_MESSAGES: ${MAX_FREE_MESSAGES:-5}
+      AI_API_URL: ${AI_API_URL:-https://api.openai.com/v1/chat/completions}
+      AI_API_KEY: ${AI_API_KEY:-}
+      AI_MODEL: ${AI_MODEL:-gpt-4o-mini}
+      SYSTEM_PROMPT_FILE: /app/config/system_prompt.txt
+      GUARDRAILS_PATTERNS_FILE: /app/config/guardrails.txt
+    volumes:
+      - ./run:/run/agy:rw
+      - ./config:/app/config:ro
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    cpus: 0.50
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 8s
+
+  telegram-bot:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: cyber_terminal_telegram_bot
+    command: ["python3", "/app/scripts/telegram_bot.py"]
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      - agy-bridge
+    environment:
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID}
+      AGY_BRIDGE_TOKEN: ${AGY_BRIDGE_TOKEN}
+      MAX_FREE_MESSAGES: ${MAX_FREE_MESSAGES:-5}
+      AGY_BRIDGE_SOCKET: /run/agy/agy-bridge.sock
+      TELEGRAM_COUNTS_FILE: /run/agy/telegram_counts.json
+      GUARDRAILS_PATTERNS_FILE: /app/config/guardrails.txt
+    volumes:
+      - ./run:/run/agy:rw
+      - ./config:/app/config:ro
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 128m
+    cpus: 0.25
+    healthcheck:
+      disable: true
