@@ -494,6 +494,33 @@ def _extract_command(raw_text: str) -> str:
     return first
 
 
+def _format_remaining(remaining: int, lang: str) -> str:
+    if lang == "en":
+        if remaining == 1:
+            return f"\n\n(1 of {MAX_FREE_MESSAGES} message left.)"
+        if remaining == 0:
+            return f"\n\n(0 of {MAX_FREE_MESSAGES} messages left. That was your last one.)"
+        return f"\n\n({remaining} of {MAX_FREE_MESSAGES} messages left.)"
+    if lang == "ca":
+        if remaining == 1:
+            return f"\n\n(Et queda 1 de {MAX_FREE_MESSAGES} missatges.)"
+        if remaining == 0:
+            return f"\n\n(Et queden 0 de {MAX_FREE_MESSAGES} missatges. Aquest era l'últim.)"
+        return f"\n\n(Et queden {remaining} de {MAX_FREE_MESSAGES} missatges.)"
+    if remaining == 1:
+        return f"\n\n(Te queda 1 de {MAX_FREE_MESSAGES} mensajes.)"
+    if remaining == 0:
+        return f"\n\n(Te quedan 0 de {MAX_FREE_MESSAGES} mensajes. Este era el último.)"
+    return f"\n\n(Te quedan {remaining} de {MAX_FREE_MESSAGES} mensajes.)"
+
+
+def _notify_owner_command(label: str, lang: str, name: str, sender_label: str, blocked: bool = False) -> None:
+    if not OWNER_CHAT_ID:
+        return
+    icon = "⛔ Comando bloqueado" if blocked else "⚙️ Comando"
+    tg_send(OWNER_CHAT_ID, f"{icon}: {label} [{lang}]\n👤 {name} ({sender_label})")
+
+
 def handle_message(msg: dict) -> None:
     global _WEEK_START
     _maybe_weekly_reset()
@@ -581,20 +608,24 @@ def handle_message(msg: dict) -> None:
 
     if cmd == "start":
         tg_send(chat_id, _next_welcome(lang))
+        _notify_owner_command("/start", lang, name, sender_label)
         return
 
     # Lista blanca estricta para comandos con '/' enviados por visitantes
     if raw_text.startswith("/"):
         if cmd in STATIC_TG_COMMANDS_BY_LANG[lang]:
             tg_send(chat_id, STATIC_TG_COMMANDS_BY_LANG[lang][cmd])
+            _notify_owner_command(f"/{cmd}", lang, name, sender_label)
             return
         if cmd not in ALLOWED_VISITOR_COMMANDS:
             tg_send(chat_id, UNKNOWN_CMD_REPLIES[lang])
+            _notify_owner_command(f"/{sanitize_text(cmd, 40)}", lang, name, sender_label, blocked=True)
             return
 
     # Comandos deterministas gratuitos sin '/' (no consumen cupo de 5 mensajes)
     if alias_target and is_single_word:
         tg_send(chat_id, STATIC_TG_COMMANDS_BY_LANG[lang][alias_target])
+        _notify_owner_command(f"/{alias_target}", lang, name, sender_label)
         return
 
     # 1. Comprobación estricta de longitud (> 500 caracteres -> no se procesa ni reenvía)
@@ -616,12 +647,14 @@ def handle_message(msg: dict) -> None:
 
     # Consumir 1 de los 5 mensajes permitidos y persistir en disco
     new_count = current_count + 1
+    remaining = max(0, MAX_FREE_MESSAGES - new_count)
     _USER_COUNTS[chat_id] = new_count
     _save_state(_WEEK_START, _USER_COUNTS)
+    quota_note = _format_remaining(remaining, lang)
 
     # Guardia anti-prompt-injection antes de tocar agy
     if is_prompt_injection(cleaned):
-        reply = get_injection_deflection(lang)
+        reply = get_injection_deflection(lang) + quota_note
         tg_send(chat_id, reply)
         if OWNER_CHAT_ID:
             tg_send(
@@ -631,7 +664,7 @@ def handle_message(msg: dict) -> None:
             )
         return
 
-    reply = ask_agy_bridge(cleaned) or random.choice(_FALLBACK_REPLIES_BY_LANG[lang])
+    reply = (ask_agy_bridge(cleaned) or random.choice(_FALLBACK_REPLIES_BY_LANG[lang])) + quota_note
     tg_send(chat_id, reply)
     if OWNER_CHAT_ID:
         tg_send(
